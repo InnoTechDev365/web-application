@@ -1,4 +1,4 @@
-import { db, type Currency, type CurrencyCache } from './db';
+import { db, openDatabase, type Currency, type CurrencyCache } from './db';
 
 const EXCHANGE_RATE_URL = 'https://open.er-api.com/v6/latest/USD';
 const CACHE_KEY = 'USD';
@@ -30,6 +30,14 @@ function getSupportedRates(rates: Record<string, unknown>): Record<Currency, num
   return { USD: 1, EUR: eur, ILS: ils };
 }
 
+function isValidCacheEntry(entry: CurrencyCache | undefined): entry is CurrencyCache {
+  if (!entry || entry.baseCurrency !== CACHE_KEY || !Number.isFinite(entry.fetchedAt) || !Number.isFinite(entry.expiresAt)) {
+    return false;
+  }
+
+  return getSupportedRates(entry.rates) !== null;
+}
+
 /**
  * Returns USD-based rates, using a 24-hour IndexedDB cache when available.
  * Expired cached rates remain a last-resort offline fallback.
@@ -38,11 +46,14 @@ export async function syncRates(): Promise<Record<Currency, number>> {
   let cachedRate: CurrencyCache | undefined;
 
   try {
+    await openDatabase();
     cachedRate = await db.currencyCache.get(CACHE_KEY);
 
-    if (cachedRate && Date.now() < cachedRate.expiresAt) {
+    if (isValidCacheEntry(cachedRate) && Date.now() < cachedRate.expiresAt) {
       return cachedRate.rates;
     }
+
+    cachedRate = undefined;
   } catch {
     // IndexedDB may be unavailable (for example, in private browsing mode).
     // Continue with a network request instead of preventing the app from working.
@@ -71,6 +82,7 @@ export async function syncRates(): Promise<Record<Currency, number>> {
     };
 
     try {
+      await openDatabase();
       await db.currencyCache.put(cacheEntry);
     } catch {
       // A successful network response is still useful when the cache cannot be written.

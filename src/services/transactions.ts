@@ -1,7 +1,16 @@
 import { convert } from './currency';
-import { db, type Currency, type Transaction, type TransactionType } from './db';
+import {
+  db,
+  openDatabase,
+  type Currency,
+  type Transaction,
+  type TransactionType,
+} from './db';
 
 type NewTransaction = Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>;
+
+const MAX_DESCRIPTION_LENGTH = 120;
+const MAX_CATEGORY_LENGTH = 60;
 
 const CSV_HEADERS = [
   'id',
@@ -25,6 +34,47 @@ function isTransactionType(value: string): value is TransactionType {
 
 function isValidDate(value: string): boolean {
   return value.trim().length > 0 && !Number.isNaN(Date.parse(value));
+}
+
+function createTransactionId(): string {
+  if (typeof globalThis.crypto?.randomUUID !== 'function') {
+    throw new Error('This browser cannot securely create transaction IDs.');
+  }
+
+  return globalThis.crypto.randomUUID();
+}
+
+function assertValidNewTransaction(transaction: NewTransaction): void {
+  if (!Number.isFinite(transaction.amount) || transaction.amount <= 0) {
+    throw new Error('Transaction amount must be a positive finite number.');
+  }
+
+  if (!isCurrency(transaction.currency) || !isTransactionType(transaction.type)) {
+    throw new Error('Transaction contains an unsupported currency or type.');
+  }
+
+  if (
+    !transaction.description.trim() ||
+    transaction.description.length > MAX_DESCRIPTION_LENGTH ||
+    (transaction.category?.length ?? 0) > MAX_CATEGORY_LENGTH ||
+    !isValidDate(transaction.date)
+  ) {
+    throw new Error('Transaction fields are invalid.');
+  }
+}
+
+function createRecord(transaction: NewTransaction): Transaction {
+  assertValidNewTransaction(transaction);
+  const now = new Date().toISOString();
+
+  return {
+    ...transaction,
+    description: transaction.description.trim(),
+    ...(transaction.category?.trim() ? { category: transaction.category.trim() } : {}),
+    id: createTransactionId(),
+    createdAt: now,
+    updatedAt: now,
+  };
 }
 
 function escapeCsvField(value: string | number | undefined): string {
@@ -80,18 +130,11 @@ function parseCsv(content: string): string[][] {
 }
 
 export async function addTransaction(transaction: NewTransaction): Promise<string> {
-  const now = new Date().toISOString();
-  const id = crypto.randomUUID();
-  const record: Transaction = {
-    ...transaction,
-    id,
-    createdAt: now,
-    updatedAt: now,
-  };
-
   try {
+    const record = createRecord(transaction);
+    await openDatabase();
     await db.transactions.add(record);
-    return id;
+    return record.id;
   } catch (error) {
     throw new Error('Unable to save transaction', { cause: error });
   }
@@ -99,6 +142,7 @@ export async function addTransaction(transaction: NewTransaction): Promise<strin
 
 export async function getAllTransactions(): Promise<Transaction[]> {
   try {
+    await openDatabase();
     return await db.transactions.orderBy('date').reverse().toArray();
   } catch (error) {
     throw new Error('Unable to load transactions', { cause: error });
@@ -111,6 +155,7 @@ export async function deleteTransaction(id: string): Promise<void> {
   }
 
   try {
+    await openDatabase();
     await db.transactions.delete(id);
   } catch (error) {
     throw new Error('Unable to delete transaction', { cause: error });
@@ -174,7 +219,7 @@ export async function importFromCSV(csvContent: string): Promise<number> {
 
     if (
       !Number.isFinite(amount) ||
-      amount < 0 ||
+      amount <= 0 ||
       !isCurrency(currency) ||
       !isTransactionType(type) ||
       !description ||
@@ -194,19 +239,13 @@ export async function importFromCSV(csvContent: string): Promise<number> {
   }
 
   try {
+    const records = validTransactions.map(createRecord);
+    await openDatabase();
     await db.transaction('rw', db.transactions, async () => {
-      for (const transaction of validTransactions) {
-        const now = new Date().toISOString();
-        await db.transactions.add({
-          ...transaction,
-          id: crypto.randomUUID(),
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
+      await db.transactions.bulkAdd(records);
     });
 
-    return validTransactions.length;
+    return records.length;
   } catch (error) {
     throw new Error('Unable to import transactions', { cause: error });
   }

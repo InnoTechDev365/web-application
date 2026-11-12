@@ -28,6 +28,13 @@ export interface CurrencyCache {
   expiresAt: number;
 }
 
+export class ExpenseCoinDatabaseError extends Error {
+  constructor(message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
+    this.name = 'ExpenseCoinDatabaseError';
+  }
+}
+
 export class ExpenseCoinDB extends Dexie {
   transactions!: Table<Transaction, string>;
   currencyCache!: Table<CurrencyCache, 'USD'>;
@@ -39,7 +46,58 @@ export class ExpenseCoinDB extends Dexie {
       transactions: 'id, date, type, currency, category, createdAt',
       currencyCache: '&baseCurrency, expiresAt',
     });
+
+    // Version 2 preserves every v1 record and adds indexes used by the UI.
+    // Dexie executes this schema upgrade in IndexedDB's versionchange transaction.
+    this.version(2).stores({
+      transactions: 'id, date, type, currency, category, createdAt, updatedAt, [type+date], [currency+date]',
+      currencyCache: '&baseCurrency, expiresAt',
+    });
+
+    this.on('versionchange', () => {
+      // A newer tab is upgrading the schema. Closing prevents a blocked upgrade;
+      // the current page can safely reopen the database on its next operation.
+      this.close();
+    });
+
+    this.on('blocked', () => {
+      console.warn('ExpenseCoin database upgrade is waiting for another tab to close.');
+    });
   }
 }
 
 export const db = new ExpenseCoinDB();
+
+function supportsIndexedDB(): boolean {
+  return typeof globalThis.indexedDB !== 'undefined';
+}
+
+/** Opens the local database once before a service reads or writes application data. */
+export async function openDatabase(): Promise<void> {
+  if (!supportsIndexedDB()) {
+    throw new ExpenseCoinDatabaseError('IndexedDB is not available in this browser.');
+  }
+
+  if (db.isOpen()) {
+    return;
+  }
+
+  try {
+    await db.open();
+  } catch (error) {
+    throw new ExpenseCoinDatabaseError('ExpenseCoin could not open local storage.', error);
+  }
+}
+
+/** Clears all ExpenseCoin-managed records in one atomic IndexedDB transaction. */
+export async function clearAllLocalData(): Promise<void> {
+  await openDatabase();
+
+  try {
+    await db.transaction('rw', db.transactions, db.currencyCache, async () => {
+      await Promise.all([db.transactions.clear(), db.currencyCache.clear()]);
+    });
+  } catch (error) {
+    throw new ExpenseCoinDatabaseError('ExpenseCoin could not clear local storage.', error);
+  }
+}

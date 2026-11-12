@@ -2,7 +2,7 @@ import { type ChangeEvent, type FormEvent, type JSX, useCallback, useEffect, use
 
 import { AiWorkspace } from './features/ai/AiWorkspace';
 import { convert, formatCurrency, syncRates } from './services/currency';
-import { db, type Currency, type Transaction, type TransactionType } from './services/db';
+import { clearAllLocalData, type Currency, type Transaction, type TransactionType } from './services/db';
 import {
   addTransaction,
   calculateTotalBalance,
@@ -132,10 +132,7 @@ export default function App(): JSX.Element {
   const clearAllData = async (): Promise<void> => {
     if (!window.confirm('Clear all transactions and cached currency rates? This cannot be undone.')) return;
     try {
-      await db.transaction('rw', db.transactions, db.currencyCache, async () => {
-        await db.transactions.clear();
-        await db.currencyCache.clear();
-      });
+      await clearAllLocalData();
       setTransactions([]);
       setRates(DEFAULT_RATES);
       setMessage('All local ExpenseCoin data has been cleared.');
