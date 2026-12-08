@@ -28,6 +28,12 @@ export interface CurrencyCache {
   expiresAt: number;
 }
 
+export interface LocalSetting {
+  key: 'openRouterApiKey';
+  value: string;
+  updatedAt: string;
+}
+
 export class ExpenseCoinDatabaseError extends Error {
   constructor(message: string, cause?: unknown) {
     super(message, cause === undefined ? undefined : { cause });
@@ -38,6 +44,7 @@ export class ExpenseCoinDatabaseError extends Error {
 export class ExpenseCoinDB extends Dexie {
   transactions!: Table<Transaction, string>;
   currencyCache!: Table<CurrencyCache, 'USD'>;
+  settings!: Table<LocalSetting, LocalSetting['key']>;
 
   constructor() {
     super('ExpenseCoinDB');
@@ -52,6 +59,12 @@ export class ExpenseCoinDB extends Dexie {
     this.version(2).stores({
       transactions: 'id, date, type, currency, category, createdAt, updatedAt, [type+date], [currency+date]',
       currencyCache: '&baseCurrency, expiresAt',
+    });
+
+    this.version(3).stores({
+      transactions: 'id, date, type, currency, category, createdAt, updatedAt, [type+date], [currency+date]',
+      currencyCache: '&baseCurrency, expiresAt',
+      settings: '&key, updatedAt',
     });
 
     this.on('versionchange', () => {
@@ -94,10 +107,25 @@ export async function clearAllLocalData(): Promise<void> {
   await openDatabase();
 
   try {
-    await db.transaction('rw', db.transactions, db.currencyCache, async () => {
-      await Promise.all([db.transactions.clear(), db.currencyCache.clear()]);
+    await db.transaction('rw', db.transactions, db.currencyCache, db.settings, async () => {
+      await Promise.all([db.transactions.clear(), db.currencyCache.clear(), db.settings.clear()]);
     });
   } catch (error) {
     throw new ExpenseCoinDatabaseError('ExpenseCoin could not clear local storage.', error);
   }
+}
+
+export async function getOpenRouterApiKey(): Promise<string> {
+  await openDatabase();
+  return (await db.settings.get('openRouterApiKey'))?.value ?? '';
+}
+
+export async function saveOpenRouterApiKey(value: string): Promise<void> {
+  await openDatabase();
+  const key = value.trim();
+  if (!key) {
+    await db.settings.delete('openRouterApiKey');
+    return;
+  }
+  await db.settings.put({ key: 'openRouterApiKey', value: key, updatedAt: new Date().toISOString() });
 }

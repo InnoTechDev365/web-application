@@ -9,7 +9,7 @@ import {
   type InsightFocus,
   type OpenRouterModel,
 } from '../../services/ai';
-import { type Currency, type Transaction } from '../../services/db';
+import { getOpenRouterApiKey, saveOpenRouterApiKey, type Currency, type Transaction } from '../../services/db';
 import { AI_ACTIONS } from './aiActions';
 
 interface AiWorkspaceProps {
@@ -33,6 +33,12 @@ export function AiWorkspace({ baseCurrency, rates, totalBalance, transactions }:
     () => createSpendingSummary(transactions, baseCurrency, rates, totalBalance),
     [baseCurrency, rates, totalBalance, transactions],
   );
+
+  useEffect(() => {
+    void getOpenRouterApiKey().then(setApiKey).catch(() => {
+      setError('Unable to access the local AI key store.');
+    });
+  }, []);
 
   useEffect(() => {
     const key = apiKey.trim();
@@ -108,6 +114,16 @@ export function AiWorkspace({ baseCurrency, rates, totalBalance, transactions }:
     setIsConnectModalOpen(false);
   };
 
+  const saveKeyAndClose = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    try {
+      await saveOpenRouterApiKey(apiKey);
+      closeConnectModal();
+    } catch (saveError) {
+      setError(saveError instanceof Error ? saveError.message : 'Unable to save the local AI key.');
+    }
+  };
+
   const handleModalKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
     if (event.key === 'Escape') closeConnectModal();
   };
@@ -140,8 +156,8 @@ export function AiWorkspace({ baseCurrency, rates, totalBalance, transactions }:
         <div className="modal-backdrop" role="presentation" onMouseDown={closeConnectModal}>
           <section className="connect-modal" aria-labelledby="connect-ai-title" aria-modal="true" role="dialog" tabIndex={-1} onKeyDown={handleModalKeyDown} onMouseDown={(event) => event.stopPropagation()}>
             <div className="modal-head"><div><p className="panel-label">OPENROUTER</p><h3 id="connect-ai-title">Connect a Free AI Model</h3></div><button className="ledger-button" type="button" aria-label="Close AI connection modal" onClick={closeConnectModal}>Close</button></div>
-            <p>Paste your OpenRouter API key to fetch current free models. The key stays in memory for this tab and is never written to IndexedDB.</p>
-            <form className="modal-form" onSubmit={(event) => { event.preventDefault(); closeConnectModal(); }}>
+            <p>Your OpenRouter API key is stored only in this browser's IndexedDB. It is sent directly to OpenRouter only when you request model data or an AI insight.</p>
+            <form className="modal-form" onSubmit={(event) => void saveKeyAndClose(event)}>
               <label>OpenRouter API Key<input autoComplete="off" className="input" name="openrouterApiKey" placeholder="sk-or-v1-…" spellCheck={false} type="password" value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></label>
               <label>Free Model<select className="input" disabled={status !== 'ready' || !models.length} name="openrouterModel" value={selectedModel} onChange={(event) => setSelectedModel(event.target.value)}><option value="">{status === 'loading' ? 'Loading free models…' : status === 'error' ? 'Model loading failed' : 'Select a free model'}</option>{models.map((model) => <option key={model.id} value={model.id}>{model.name} ({model.id})</option>)}</select></label>
               {error && <p className="ai-error" role="status">{error}</p>}
